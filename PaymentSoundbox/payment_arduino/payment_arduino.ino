@@ -1,127 +1,133 @@
-#include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <WiFiManager.h>
 #include <DFRobotDFPlayerMini.h>
-#include <Preferences.h>  // ไลบรารีเก็บค่าถาวร
+#include <Preferences.h>
+#include <WiFiUdp.h>
 
-// กำหนดค่าต่างๆ
-const char* mqtt_server = "203.159.93.65";
-const char* mqtt_user = "devcm";
-const char* mqtt_password = "Qwerty@1234";
-
-WiFiClient espClient;
-PubSubClient client(espClient);
+// ประกาศออบเจกต์
+WiFiUDP udp;
 DFRobotDFPlayerMini myDFPlayer;
-Preferences preferences;  // ประกาศออบเจกต์ preferences
+Preferences preferences;
 
-unsigned long previousMillis = 0;  // เก็บเวลาล่าสุดที่อัปเดต
+unsigned long previousMillis = 0;
 const long interval = 10000;
 
 void setup() {
   Serial.begin(115200);
-  Serial2.begin(9600, SERIAL_8N1, 16, 17);  // ใช้ Serial2 สำหรับ DFPlayer Mini
+  Serial2.begin(9600, SERIAL_8N1, 16, 17);
 
-  preferences.begin("my_app", false);  // เปิดใช้งาน Preferences
-  int rebootCount = preferences.getInt("reboot", 0);  // อ่านค่าจำนวนการรีเซ็ต
+  preferences.begin("my_app", false);
+  int rebootCount = preferences.getInt("reboot", 0);
 
   Serial.print("Boot Count: ");
   Serial.println(rebootCount);
 
-  preferences.putInt("reboot", rebootCount + 1);  // เพิ่มจำนวนการรีเซ็ต
-
-  // เช็คสถานะว่าเคยรีเซ็ตแล้วหรือยัง
-  if (rebootCount == 0) {  // ถ้าเพิ่งเปิดเครื่องครั้งแรก
-    preferences.putInt("reboot", 1);  // บันทึกว่าผ่านการรีเซ็ตครั้งแรก
-    preferences.end();  // บันทึกค่าให้เสร็จสมบูรณ์
+  // 🔄 รีเซ็ตเพียง 1 ครั้งแรกเท่านั้น
+  if (rebootCount == 0) {
     Serial.println(F("รีเซ็ต ESP32 หนึ่งครั้งเพื่อให้ SD Card ทำงาน"));
-    delay(1000);  // หน่วงเวลาสั้นๆ
-    ESP.restart();  // รีเซ็ต ESP32
+    
+    // บันทึกค่าก่อนรีเซ็ต
+    preferences.putInt("reboot", 1);
+    preferences.end();  // ✅ สำคัญ: ต้อง end() ก่อนรีเซ็ต
+    
+    delay(2000);
+    ESP.restart();
   }
 
+  // หลังจากรีเซ็ตรอบแรกแล้ว จะมาทำงานที่นี่
+  preferences.putInt("reboot", 2); // ตั้งค่าเป็น 2 แสดงว่าผ่านการรีเซ็ตแล้ว
+  preferences.end();  // ✅ บันทึกค่าถาวร
+
   setup_wifi();
-  client.setServer(mqtt_server, 1883);
-  client.setCallback(callback);
+  
+  // เริ่มต้น UDP Server
+  udp.begin(8888);
+  Serial.println("UDP Server started on port 8888");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
 
   // ตั้งค่า DFPlayer Mini
   if (!myDFPlayer.begin(Serial2)) {
     Serial.println(F("DFPlayer Mini ไม่สามารถเริ่มต้นได้!"));
     Serial.println(F("1. ตรวจสอบการเชื่อมต่ออีกครั้ง"));
     Serial.println(F("2. ตรวจสอบการใส่การ์ด SD"));
-    delay(2000);  // รอ 2 วินาที
-    ESP.restart();  // รีเซ็ต ESP32
+    delay(2000);
+    ESP.restart();
   }
 
   Serial.println(F("DFPlayer Mini พร้อมใช้งาน"));
-  myDFPlayer.volume(30);  // ตั้งค่าระดับเสียง (0-30)
+  myDFPlayer.volume(5);
 
   myDFPlayer.play(19);  // ไฟล์ 19: "เชื่อมต่อ DFPlayer สำเร็จ"
-  delay(1000);  // รอ 1 วินาที
+  delay(1000);
 
-  // เช็คว่าเคยรีเซ็ตแล้วหรือยัง หลังจากที่เชื่อมต่อกับ DFPlayer สำเร็จ
-  if (rebootCount == 1) {
-    // ไม่ให้ทำการรีเซ็ตอีกหลังจากนี้
-    Serial.println(F("DFPlayer สำเร็จ! ไม่ต้องรีเซ็ตอีกแล้ว"));
-    preferences.putInt("reboot", 0);  // รีเซ็ตสถานะการรีสตาร์ท
-    preferences.end();  // บันทึกค่าให้เสร็จสมบูรณ์
-  } else {
-    // ถ้ายังไม่ได้รีเซ็ต หรือมีปัญหากับการตั้งค่าภายใน
-    Serial.println(F("DFPlayer สำเร็จ! รีสตาร์ท ESP32"));
-    preferences.putInt("reboot", 1);  // รีเซ็ตสถานะการรีสตาร์ทหลังจากเสร็จ
-    preferences.end();  // บันทึกค่าให้เสร็จสมบูรณ์
-    ESP.restart();  // รีเซ็ต ESP32
-  }
+  Serial.println(F("ระบบพร้อมใช้งาน!"));
 }
-
 
 void setup_wifi() {
   WiFi.mode(WIFI_STA);
   WiFiManager wm;
+  
+  // ตั้งค่า WiFiManager
+  wm.setConfigPortalTimeout(180); // 3 นาที
+  wm.setConnectTimeout(30); // 30 วินาทีสำหรับเชื่อมต่อ
+  
   bool res = wm.autoConnect("Paymentsoundbox", "P@ssw0rd");
 
   if (!res) {
     Serial.println("การเชื่อมต่อ WiFi ล้มเหลว");
+    Serial.println("เปิดโหมด AP สำหรับการตั้งค่า...");
+    // ❌ ไม่รีเซ็ตเมื่อเชื่อมต่อ WiFi ล้มเหลว
   } else {
     Serial.println("เชื่อมต่อ WiFi สำเร็จ");
-    Serial.println(F("เชื่อม wifi สำเร็จ! รีสตาร์ท ESP32"));
-    preferences.putInt("reboot", 1);  // รีเซ็ตสถานะการรีสตาร์ทหลังจากเสร็จ
-    preferences.end();  // บันทึกค่าให้เสร็จสมบูรณ์
-    ESP.restart();  // รีเซ็ต ESP32
+    Serial.print("IP Address: ");
+    Serial.println(WiFi.localIP());
+    // ❌ ไม่รีเซ็ตเมื่อเชื่อมต่อ WiFi สำเร็จ
   }
 }
 
-void callback(char* topic, byte* payload, unsigned int length) {
-  payload[length] = '\0';  // ป้องกันข้อมูลเสียหาย
+void loop() {
+  // ตรวจสอบ UDP data
+  checkUDP();
+  
+  unsigned long currentMillis = millis();
+  if (currentMillis - previousMillis >= interval) {
+    previousMillis = currentMillis;
+    // ทำอย่างอื่นตามต้องการ (ถ้ามี)
+  }
+}
 
-  String topic_str = topic;
-  String payload_str = (char*)payload;
-
-  Serial.println("topic_str = " + topic_str);
-  Serial.println("payload_str = " + payload_str);
-
-  if (topic_str == "/response") {
-    // แปลง JSON แรก
-    DynamicJsonDocument doc(1024);
-    DeserializationError error = deserializeJson(doc, payload_str);
-    if (error) {
-      Serial.print(F("deserializeJson() ล้มเหลว: "));
-      Serial.println(error.f_str());
-      return;
+void checkUDP() {
+  int packetSize = udp.parsePacket();
+  if (packetSize) {
+    char incomingPacket[256];
+    int len = udp.read(incomingPacket, 255);
+    if (len > 0) {
+      incomingPacket[len] = 0;
     }
+    
+    Serial.printf("Received %d bytes from %s, port %d\n", 
+                  packetSize, 
+                  udp.remoteIP().toString().c_str(), 
+                  udp.remotePort());
+    Serial.printf("UDP packet contents: %s\n", incomingPacket);
+    
+    processUDPMessage(incomingPacket);
+  }
+}
 
-    // ดึง JSON ซ้อน
-    String message_str = doc["message"];  // ดึงข้อความที่เป็น JSON string
-    Serial.println("message_str = " + message_str);
+void processUDPMessage(String message) {
+  DynamicJsonDocument doc(256);
+  DeserializationError error = deserializeJson(doc, message);
+  
+  if (error) {
+    Serial.print(F("deserializeJson() ล้มเหลว: "));
+    Serial.println(error.f_str());
+    return;
+  }
 
-    // แปลง JSON ซ้อนอีกรอบ
-    DynamicJsonDocument doc2(256);
-    DeserializationError error2 = deserializeJson(doc2, message_str);
-    if (error2) {
-      Serial.print(F("deserializeJson() ล้มเหลว (ภายใน): "));
-      Serial.println(error2.f_str());
-      return;
-    }
-
-    String price = doc2["price"];  // ดึงค่า price
+  String price = doc["price"];
+  if (price != "" && price != "0") {
     Serial.println("price = " + price);
 
     // แปลงราคาเป็นตัวเลขและเล่นไฟล์เสียง
@@ -131,35 +137,6 @@ void callback(char* topic, byte* payload, unsigned int length) {
     // เรียกใช้ฟังก์ชัน playNumberSound เพื่อเล่นไฟล์เสียงตามราคา
     playNumberSound(priceInt);
   }
-}
-
-void reconnect() {
-  while (!client.connected()) {
-    Serial.print("กำลังเชื่อมต่อ MQTT...");
-    if (client.connect("ESP32Client", mqtt_user, mqtt_password)) {
-      Serial.println("เชื่อมต่อ MQTT สำเร็จ");
-      client.subscribe("/response");
-    } else {
-      Serial.print("เชื่อมต่อ MQTT ล้มเหลว, rc=");
-      Serial.print(client.state());
-      Serial.println(" ลองอีกครั้งใน 5 วินาที");
-      delay(5000);
-    }
-  }
-}
-
-void loop() {
-  if (!client.connected()) {
-    reconnect();
-  }
-
-  unsigned long currentMillis = millis();
-
-  if (currentMillis - previousMillis >= interval) {
-    previousMillis = currentMillis;
-  }
-
-  client.loop();
 }
 
 void playNumberSound(int number) {
