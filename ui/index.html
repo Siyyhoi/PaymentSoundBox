@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32 SMS Sender</title>
+  <link href="./output.css" rel="stylesheet">
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+  <div class="bg-white p-6 rounded shadow-md w-full max-w-md">
+    <h1 class="text-2xl font-bold mb-4 text-center">ส่ง SMS ไป ESP32</h1>
+
+    <label class="block mb-2 font-medium">IP ของ ESP32</label>
+    <input id="espIP" type="text" placeholder="192.168.1.15" class="w-full p-2 border rounded mb-4">
+
+    <label class="block mb-2 font-medium">ข้อความ SMS</label>
+    <textarea id="sms" placeholder="ข้อความ..." class="w-full p-2 border rounded mb-4"></textarea>
+
+    <button onclick="sendSMS()" class="w-full bg-blue-500 text-white py-2 rounded hover:bg-blue-600 transition">
+      ส่งข้อความ
+    </button>
+
+    <p id="status" class="mt-4 text-center text-gray-700"></p>
+  </div>
+
+  <script>
+    let socket;
+
+    function connectWebSocket(ip) {
+      socket = new WebSocket(`ws://${ip}:8888`);
+
+      socket.onopen = () => {
+        document.getElementById('status').innerText = "เชื่อมต่อ ESP32 เรียบร้อย";
+      };
+
+      socket.onerror = (err) => {
+        document.getElementById('status').innerText = "เชื่อมต่อไม่ได้: " + err;
+      };
+
+      socket.onclose = () => {
+        document.getElementById('status').innerText = "การเชื่อมต่อถูกปิด";
+      };
+    }
+
+    function sendSMS() {
+      const ip = document.getElementById('espIP').value;
+      const msg = document.getElementById('sms').value;
+
+      // เก็บ IP ไว้ใน localStorage
+      localStorage.setItem('espIP', ip);
+
+      // เช็คและเชื่อม WebSocket
+      if(!socket || socket.readyState !== WebSocket.OPEN) {
+        connectWebSocket(ip);
+        setTimeout(() => {
+          if(socket.readyState === WebSocket.OPEN) {
+            socket.send(msg);
+            document.getElementById('status').innerText = "ส่งเรียบร้อย";
+          }
+        }, 500);
+      } else {
+        socket.send(msg);
+        document.getElementById('status').innerText = "ส่งเรียบร้อย";
+      }
+    }
+
+    // โหลด IP เก่าจาก localStorage ถ้ามี
+    window.onload = () => {
+      const savedIP = localStorage.getItem('espIP');
+      if(savedIP) document.getElementById('espIP').value = savedIP;
+    }
+  </script>
+</body>
+</html>
